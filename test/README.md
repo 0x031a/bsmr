@@ -111,6 +111,12 @@ Run `BSMR_BINARY=target/debug/bsmr uv run --with pytest==9.0.2 pytest -q test/da
 It plants an aged directory under an isolated `TMPDIR` and runs a real daemon
 lifecycle. The daemon must leave files it did not create untouched.
 
+## Output-root discovery
+
+Run `BSMR_BINARY=target/debug/bsmr uv run --with pytest==9.0.2 pytest -q test/output/test_root.py`
+from the repository root. The real CLI must resolve the selected isolation from
+nested paths, symlink aliases and `--dir` without creating output or daemon state.
+
 ## Daemon records
 
 Run `python3 test/daemon/stale.py /path/to/bsmr` as a non-root Linux user. It
