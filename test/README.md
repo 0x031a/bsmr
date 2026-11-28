@@ -125,3 +125,10 @@ Run `BSMR_BINARY=/path/to/bsmr python3 -m pytest test/materializer` on Linux wit
 One command must not stat each file once per consumer. A file deleted between
 commands must be restored, on the same daemon and after a restart, and a
 directory in place of a file must fail.
+
+## File watcher overflow
+
+Run `python3 test/watcher/overflow.py /path/to/bsmr` on Linux as a user who may
+ptrace the daemon. It pauses the daemon's inotify thread, overflows its queue,
+and edits a source file before the next build. That build must succeed and read
+the edit, even though the kernel dropped its synchronization marker.
