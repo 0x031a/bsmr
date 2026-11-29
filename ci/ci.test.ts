@@ -168,6 +168,7 @@ test("Rust affected paths fail closed", () => {
 	assert.equal(rustAffected(["ci/ci.ts"]), true);
 	assert.equal(rustAffected(["test/materializer/test_presence.py"]), true);
 	assert.equal(rustAffected(["test/watcher/overflow.py"]), true);
+	assert.equal(rustAffected(["test/stores/test_user.py"]), true);
 	assert.equal(rustAffected([]), true);
 });
 
