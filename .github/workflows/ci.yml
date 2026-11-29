@@ -340,6 +340,11 @@ jobs:
       - name: Verify file watcher overflow
         run: python3 test/watcher/overflow.py target/debug/bsmr
         shell: bash
+      - name: Verify output root queries
+        env:
+          BSMR_BINARY: target/debug/bsmr
+        run: pipx run --spec pytest==9.0.2 pytest -q test/output/test_root.py
+        shell: bash
       - name: Verify external Rust dependencies
         run: node test/rust/dependencies.ts target/debug/bsmr 1.98.0
         shell: bash
