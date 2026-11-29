@@ -130,6 +130,12 @@ with `bsmr-cargo` beside the binary and Rust 1.98.0 installed. A native build
 acquires its locked registry crate under `~/.bsmr/cargo/0.98.0`. A fresh plan
 after clean reuses that archive without rewriting it.
 
+## Worker logs
+
+Run `BSMR_BINARY=target/debug/bsmr uv run --python 3.12 --with pytest==9.0.2 --with grpcio==1.76.0 --with grpcio-tools==1.76.0 pytest -q test/stores/test_workers.py`.
+It generates the worker protocol modules, then builds through a real Python
+persistent worker. The worker's logs must live under `~/.bsmr/workers`.
+
 ## Daemon records
 
 Run `python3 test/daemon/stale.py /path/to/bsmr` as a non-root Linux user. It
