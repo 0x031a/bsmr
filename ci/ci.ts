@@ -439,6 +439,11 @@ export const ci = workflow({
 					env: { BSMR_BINARY: "target/debug/bsmr" },
 					run: command({ file: "pipx", args: ["run", "--spec", "pytest==9.0.2", "pytest", "-q", "test/stores/test_cargo.py"] }),
 				},
+				{
+					name: "Verify clean checkout outputs",
+					env: { BSMR_BINARY: "target/debug/bsmr" },
+					run: command({ file: "pipx", args: ["run", "--spec", "pytest==9.0.2", "pytest", "-q", "test/output/test_clean_checkout.py"] }),
+				},
 				setupNode,
 				{
 					name: "Verify native architecture",
