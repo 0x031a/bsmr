@@ -57,8 +57,6 @@ pub struct RemoteEnabledExecutorOptions {
     pub remote_cache_enabled: bool,
     pub remote_dep_file_cache_enabled: bool,
     pub dependencies: Vec<RemoteExecutorDependency>,
-    pub gang_workers: Vec<ReGangWorker>,
-    pub custom_image: Option<Box<RemoteExecutorCustomImage>>,
     pub meta_internal_extra_params: Arc<MetaInternalExtraParams>,
     pub priority: Option<i32>,
 }
@@ -72,26 +70,6 @@ enum RemoteExecutorDependencyErrors {
     UnsupportedFields(String),
 }
 
-#[derive(Debug, Eq, Hash, Pagable, PartialEq, Clone, Allocative)]
-pub struct ImagePackageIdentifier {
-    pub name: String,
-    pub uuid: String,
-}
-
-#[derive(Debug, Eq, PartialEq, Clone, Hash, Pagable, Allocative)]
-pub struct RemoteExecutorCafFbpkg {
-    pub name: String,
-    pub uuid: String,
-    pub tag: Option<String>,
-    pub permissions: Option<String>,
-}
-
-#[derive(Debug, Eq, Hash, Pagable, PartialEq, Clone, Allocative)]
-pub struct RemoteExecutorCustomImage {
-    pub identifier: ImagePackageIdentifier,
-    pub drop_host_mount_globs: Vec<String>,
-}
-
 /// A Remote Action can specify a list of dependencies that are required before starting the execution `https://fburl.com/wiki/offzl3ox`
 #[derive(Debug, Eq, PartialEq, Clone, Hash, Pagable, Allocative)]
 pub struct RemoteExecutorDependency {
@@ -99,26 +77,6 @@ pub struct RemoteExecutorDependency {
     pub smc_tier: String,
     /// The id of the dependency to acquire
     pub id: String,
-}
-
-/// Describes a worker in a gang for Remote Execution.
-/// A gang is a collection of workers that are scheduled together for distributed execution.
-/// Each worker specifies its capabilities (platform requirements).
-#[derive(Debug, Eq, PartialEq, Clone, Hash, Allocative, Pagable)]
-pub struct ReGangWorker {
-    /// The platform capabilities required for this gang worker
-    pub capabilities: SortedMap<String, String>,
-}
-
-impl ReGangWorker {
-    pub fn parse(worker_map: SmallMap<&str, &str>) -> bsmr_error::Result<ReGangWorker> {
-        let capabilities: SortedMap<String, String> = worker_map
-            .iter()
-            .map(|(k, v)| (k.to_string(), v.to_string()))
-            .collect();
-
-        Ok(ReGangWorker { capabilities })
-    }
 }
 
 #[cfg(not(test))]
@@ -474,11 +432,6 @@ pub struct RemoteExecutionPolicy {
 #[derive(Default, Debug, Clone, Eq, Hash, Pagable, PartialEq, Allocative)]
 pub struct MetaInternalExtraParams {
     pub remote_execution_policy: RemoteExecutionPolicy,
-    pub remote_execution_caf_fbpkgs: Vec<RemoteExecutorCafFbpkg>,
-    /// Allow RE workers to upload action results to the action cache even
-    /// when the action runs without network isolation. Useful for actions
-    /// that require network access but produce deterministic outputs.
-    pub allow_unsandboxed_action_cache_uploads: bool,
 }
 
 impl MetaInternalExtraParams {
@@ -493,24 +446,6 @@ impl MetaInternalExtraParams {
 mod tests {
     use super::*;
     use crate::execution_types::mock_revision::with_test_revision;
-
-    #[test]
-    fn test_re_gang_worker_parse_success() {
-        let mut worker_map = SmallMap::new();
-        worker_map.insert("subplatform", "H100");
-        worker_map.insert("rack", "rack_01");
-
-        let result = ReGangWorker::parse(worker_map);
-        assert!(result.is_ok());
-
-        let worker = result.unwrap();
-        assert_eq!(worker.capabilities.len(), 2);
-        assert_eq!(
-            worker.capabilities.get("subplatform"),
-            Some(&"H100".to_owned())
-        );
-        assert_eq!(worker.capabilities.get("rack"), Some(&"rack_01".to_owned()));
-    }
 
     #[test]
     fn test_dependency_parse_with_revision_interpolation_clean() {
