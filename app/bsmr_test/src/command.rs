@@ -829,10 +829,12 @@ async fn test_targets(
     // - The executor had not reported end-of-tests. Assuming we didn't crash on our end (in which
     // case we're about to get this Err out of test_statuses), then this will ensure we don't wait
     // forever on the executor to notify us!
-    let _ignored = test_status_sender.unbounded_send(Err(bsmr_error::bsmr_error!(
-        ErrorTag::TestExecutor,
-        "Executor exited without reporting end-of-tests",
-    )));
+    drop(
+        test_status_sender.unbounded_send(Err(bsmr_error::bsmr_error!(
+            ErrorTag::TestExecutor,
+            "Executor exited without reporting end-of-tests",
+        ))),
+    );
 
     // TODO(bobyf, torozco) we can use cancellation handle here instead of liveliness observer
     let (build_target_result, executor_report) = test_server
@@ -1256,8 +1258,8 @@ impl<'a, 'e> TestDriver<'a, 'e> {
                             providers_label: test.unconfigured(),
                             modifiers: modifiers.dupe(),
                         },
-                        // Historically `skippable: false` is what we enforced here, perhaps that
-                        // should change.
+                        // Targets pulled in via a target's `tests` attribute fail on
+                        // incompatibility rather than being silently skipped.
                         skippable: false,
                         test_config_unification_rollout,
                         // Tenting is resolved per top-level target, not for targets

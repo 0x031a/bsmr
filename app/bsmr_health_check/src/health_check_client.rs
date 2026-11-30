@@ -14,8 +14,6 @@
  * above-listed licenses.
  */
 
-#![allow(dead_code)] // TODO(rajneeshl): Remove this when the health checks are moved to the server.
-
 use bsmr_common::invocation_paths::InvocationPaths;
 use bsmr_fs::paths::abs_norm_path::AbsNormPathBuf;
 use tokio::sync::mpsc::Receiver;
@@ -71,7 +69,7 @@ impl Drop for StreamingHealthCheckClient {
 
 struct HealthCheckClientInner {
     health_check_service: Box<dyn HealthCheckService>,
-    // Writer to send tags to be logged to scuba.
+    // Writer to send tags to event telemetry.
     tags_sender: Option<Sender<Vec<String>>>,
     // Writer to send health check reports to be displayed to the user.
     display_reports_sender: Option<Sender<Vec<DisplayReport>>>,

@@ -1100,18 +1100,6 @@ fn collect_config_metadata_into(config: &BsmrConfig, data: &mut UserComputationD
         }
     }
 
-    fn extract_scuba_defaults(
-        config: &BsmrConfig,
-    ) -> Option<serde_json::Map<String, serde_json::Value>> {
-        let config = config.get(BsmrconfigKeyRef {
-            section: "scuba",
-            property: "defaults",
-        })?;
-        let unescaped_config = shlex::split(config)?.join("");
-        let sample_json: serde_json::Value = serde_json::from_str(&unescaped_config).ok()?;
-        sample_json.get("normals")?.as_object().cloned()
-    }
-
     let mut metadata = StdBsmrHashMap::default();
 
     add_config(
@@ -1124,33 +1112,6 @@ fn collect_config_metadata_into(config: &BsmrConfig, data: &mut UserComputationD
         "repository",
     );
 
-    // Legacy honors a configuration field, `scuba.defaults`, by drawing values from the configuration value and
-    // inserting them verbatim into Scuba samples. Bessemer doesn't write to Scuba in the same way that Legacy
-    // does, but metadata in this function indirectly makes its way to Scuba, so it makes sense to respect at
-    // least some of the data within it.
-    //
-    // The configuration field is expected to be the canonical JSON representation for a Scuba sample, which is
-    // to say something like this:
-    // ```
-    // {
-    //   "normals": { "key": "value" },
-    //   "ints": { "key": 0 },
-    // }
-    // ```
-    //
-    // TODO(swgillespie) - This only covers the normals since Bessemer's event protocol only allows for string
-    // metadata. Depending on what sort of things we're missing by dropping int default columns, we might want
-    // to consider adding support to the protocol for integer metadata.
-
-    if let Some(normals_obj) = extract_scuba_defaults(config) {
-        for (key, value) in normals_obj.iter() {
-            if let Some(value) = value.as_str() {
-                metadata.insert(key.clone(), value.to_owned());
-            }
-        }
-    }
-
-    // TODO(pbergen): Remove this when we desupport client.id in config.
     add_config(
         &mut metadata,
         config,
