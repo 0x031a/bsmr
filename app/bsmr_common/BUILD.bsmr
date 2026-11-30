@@ -34,6 +34,7 @@ rust_library(
         "bsmr_build//third-party/rust:astral-version-ranges",
         "bsmr_build//third-party/rust:async-scoped",
         "bsmr_build//third-party/rust:async-trait",
+        "bsmr_build//third-party/rust:base64",
         "bsmr_build//third-party/rust:blake3",
         "bsmr_build//third-party/rust:bytes",
         "bsmr_build//third-party/rust:chrono",
