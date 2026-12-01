@@ -51,7 +51,7 @@ impl LocalActionCache {
         };
         let _lock = CacheLock::shared(&self.root)?;
         let pin = self.pin_action_unlocked(action)?;
-        let reservation = match (self.action_result(action)?, pin) {
+        let reservation = match (self.action_result_unlocked(action)?, pin) {
             (Some(result), Some(pin)) => LocalActionReservation::Hit { result, pin },
             (None, _) => LocalActionReservation::Lease(lease),
             (Some(_), None) => {
@@ -84,6 +84,32 @@ impl LocalActionCache {
         fs4::fs_std::FileExt::lock_shared(&file)
             .map_err(|error| io_error("pin action root", path, error))?;
         Ok(Some(Arc::new(LocalActionPin { _file: file })))
+    }
+
+    /// Reports whether another process or deferred hit currently pins this action root.
+    ///
+    /// Callers hold the exclusive cache lock, so no new shared pin can start after this probe
+    /// closes its file descriptor.
+    pub(super) fn is_action_pinned(&self, action_path: &Path) -> bsmr_error::Result<bool> {
+        let file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(action_path)
+            .map_err(|error| io_error("open action root for collection", action_path, error))?;
+        match fs4::fs_std::FileExt::try_lock_exclusive(&file) {
+            Ok(()) => Ok(false),
+            Err(error)
+                if error.kind() == std::io::ErrorKind::WouldBlock
+                    || error.raw_os_error() == fs4::lock_contended_error().raw_os_error() =>
+            {
+                Ok(true)
+            }
+            Err(error) => Err(io_error(
+                "lock action root for collection",
+                action_path,
+                error,
+            )),
+        }
     }
 
     /// Acquires the bounded flight shard for one action miss or hit lookup.
