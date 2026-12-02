@@ -80,18 +80,22 @@ async function monorepoMissingRustToolchain() {
 	writeFileSync(join(directory, "svc/go.mod"), `module example.com/svc\n\ngo 1.26.0\ntoolchain go${version}\n`);
 	writeFileSync(join(directory, "svc/main.go"), 'package main\n\nimport "fmt"\n\nfunc main() { fmt.Print("go without rust\\n") }\n');
 	writeFileSync(join(directory, "svc/main_test.go"), 'package main\n\nimport "testing"\n\nfunc TestSmoke(t *testing.T) {}\n');
-	const isolatedEnv = { ...env, RUSTUP_HOME: emptyRustup };
-	const rootContext = { ...options, cwd: directory, env: isolatedEnv };
-	const svcContext = { ...options, cwd: join(directory, "svc"), env: isolatedEnv };
-	await run(executable, ["init"], rootContext);
+	const pathWithoutRustup = (env["PATH"] ?? "")
+		.split(delimiter)
+		.filter((dir) => dir !== "" && !existsSync(join(dir, "rustup")))
+		.join(delimiter);
+	const noRustupEnv = { ...env, PATH: pathWithoutRustup, RUSTUP_HOME: emptyRustup };
+	const noRustupRoot = { ...options, cwd: directory, env: noRustupEnv };
+	const noRustupSvc = { ...options, cwd: join(directory, "svc"), env: noRustupEnv };
+	await run(executable, ["init"], noRustupRoot);
 	assert.equal(existsSync(join(emptyRustup, "toolchains")), false, "test requires the pinned Rust toolchain to remain uninstalled");
 	// Alias toolchains to root so Go targets load the root package that holds the Cargo workspace.
 	writeFileSync(join(directory, ".bsmr"), "[cell_aliases]\ntoolchains = root\n");
-	await run(executable, ["go", "toolchain", "--version", version], svcContext);
-	await run(executable, ["go", "sync"], svcContext);
-	assert.equal((await run(executable, ["run", "//svc:bin", "--console", "none"], rootContext)).stdout, "go without rust\n");
-	await run(executable, ["build", "//svc/..."], rootContext);
-	await run(executable, ["test", "//svc:test", "--console", "simple"], rootContext);
+	await run(executable, ["go", "toolchain", "--version", version], noRustupSvc);
+	await run(executable, ["go", "sync"], noRustupSvc);
+	assert.equal((await run(executable, ["run", "//svc:bin", "--console", "none"], noRustupRoot)).stdout, "go without rust\n");
+	await run(executable, ["build", "//svc/..."], noRustupRoot);
+	await run(executable, ["test", "//svc:test", "--console", "simple"], noRustupRoot);
 	const expected = "Rust 1.97.1 is pinned in `rust-toolchain.toml` but not installed; run `rustup toolchain install 1.97.1 --profile minimal`";
 	for (const args of [
 		["build", "//:monorepo"],
@@ -106,7 +110,7 @@ async function monorepoMissingRustToolchain() {
 		["query", "//crates/app:"],
 	]) {
 		await assert.rejects(
-			run(executable, args, rootContext),
+			run(executable, args, noRustupRoot),
 			(error: Error & { stderr?: string }) => {
 				const stderr = error.stderr ?? "";
 				assert.ok(stderr.includes(expected), `${args.join(" ")} stderr missing toolchain message:\n${stderr}`);
@@ -115,9 +119,22 @@ async function monorepoMissingRustToolchain() {
 			},
 		);
 	}
-	const keepGoing = await run(executable, ["targets", "--streaming", "--keep-going", "//crates/app:", "//svc:"], rootContext);
+	const keepGoing = await run(executable, ["targets", "--streaming", "--keep-going", "//crates/app:", "//svc:"], noRustupRoot);
 	assert.ok(keepGoing.stderr.includes(expected), `targets --streaming --keep-going stderr missing toolchain message:\n${keepGoing.stderr}`);
 	assert.ok(keepGoing.stdout.includes("root//svc:bin"), `targets --streaming --keep-going stdout missing Go target:\n${keepGoing.stdout}`);
+	await run(executable, ["kill"], noRustupRoot);
+	// With rustup on PATH, Go builds still skip Rust; wildcard and explicit Rust lookups acquire 1.97.1.
+	const withRustupRoot = { ...options, cwd: directory, env: { ...env, RUSTUP_HOME: emptyRustup } };
+	assert.equal((await run(executable, ["run", "//svc:bin", "--console", "none"], withRustupRoot)).stdout, "go without rust\n");
+	assert.equal(existsSync(join(emptyRustup, "toolchains")), false, "Go builds must not install Rust toolchains");
+	await run(executable, ["build", "//crates/app/..."], withRustupRoot);
+	assert.equal(existsSync(join(emptyRustup, "toolchains")), true, "first wildcard Rust build must acquire the pinned toolchain via rustup");
+	assert.equal((await run(executable, ["run", "//:monorepo", "--console", "none"], withRustupRoot)).stdout, "rust\n");
+	assert.equal((await run(executable, ["run", "crates/app", "--console", "none"], withRustupRoot)).stdout, "app\n");
+	const query = await run(executable, ["query", "//crates/app:app"], withRustupRoot);
+	assert.match(query.stdout, /root\/\/crates\/app:app/);
+	const showOutput = await run(executable, ["targets", "//crates/app:app", "--show-output"], withRustupRoot);
+	assert.match(showOutput.stdout, /root\/\/crates\/app:app/);
 }
 
 type Action = { identity: string; reproducer: { executor: string } };
