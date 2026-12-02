@@ -82,11 +82,15 @@ tempfile.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 bsmr_forkserver.workspace = true
+nix.workspace = true
 psutil.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 bsmr_forkserver.workspace = true
 psutil.workspace = true
+
+[target.'cfg(not(target_os = "linux"))'.dependencies]
+notify.workspace = true
 
 [lints]
 workspace = true

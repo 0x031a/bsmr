@@ -93,12 +93,16 @@ rust_library(
         "root//packages/rust/starlark/starlark:starlark",
         "root//packages/rust/starlark/starlark_lsp:starlark_lsp",
     ] + select({
-        "DEFAULT": [],
+        "DEFAULT": [
+            "bsmr_build//third-party/rust:notify",
+        ],
         "ovr_config//os:linux": [
+            "bsmr_build//third-party/rust:nix",
             "bsmr_build//third-party/rust:psutil",
             "root//app/bsmr_forkserver:bsmr_forkserver",
         ],
         "ovr_config//os:macos": [
+            "bsmr_build//third-party/rust:notify",
             "bsmr_build//third-party/rust:psutil",
             "root//app/bsmr_forkserver:bsmr_forkserver",
         ],

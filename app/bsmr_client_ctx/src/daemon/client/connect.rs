@@ -109,6 +109,8 @@ pub(crate) enum ConstraintUnsatisfiedReason {
     TraceIo,
     #[display("Sqlite identity mismatch")]
     SqliteIdentity,
+    #[display("Daemon is draining")]
+    Draining,
 }
 
 impl ConstraintUnsatisfiedReason {
@@ -132,6 +134,7 @@ impl ConstraintUnsatisfiedReason {
             ConstraintUnsatisfiedReason::SqliteIdentity => {
                 bsmr_data::DaemonWasStartedReason::ConstraintMismatchSqliteIdentity
             }
+            ConstraintUnsatisfiedReason::Draining => bsmr_data::DaemonWasStartedReason::DaemonDraining,
         }
     }
 }
@@ -161,6 +164,11 @@ impl DaemonConstraintsRequest {
         &self,
         daemon: &bsmr_cli_proto::DaemonConstraints,
     ) -> Result<(), ConstraintUnsatisfiedReason> {
+        // A draining daemon finishes its active commands, so no other mismatch may kill it.
+        if daemon.extra.as_ref().is_some_and(|extra| extra.draining) {
+            return Err(ConstraintUnsatisfiedReason::Draining);
+        }
+
         if self.version != daemon.version {
             return Err(ConstraintUnsatisfiedReason::Version);
         }
@@ -734,6 +742,7 @@ fn explain_failed_to_connect_reason(reason: bsmr_data::DaemonWasStartedReason) -
         DaemonWasStartedReason::NoBsmrdInfo => "No bsmrd.info",
         DaemonWasStartedReason::CouldNotLoadBsmrdInfo => "Could not load bsmrd.info",
         DaemonWasStartedReason::NoDaemonProcess => "bsmr daemon is not running",
+        DaemonWasStartedReason::DaemonDraining => "bsmr daemon was draining",
     }
 }
 
@@ -791,7 +800,8 @@ async fn establish_connection_inner(
                         ) {
                             match reason {
                                 ConstraintUnsatisfiedReason::TraceIo
-                                | ConstraintUnsatisfiedReason::StartupConfig => {
+                                | ConstraintUnsatisfiedReason::StartupConfig
+                                | ConstraintUnsatisfiedReason::Draining => {
                                     return Err(BsmrdConnectError::NestedConstraintMismatch {
                                         reason,
                                     }
@@ -801,18 +811,35 @@ async fn establish_connection_inner(
                             }
                         }
 
-                        events_ctx
-                            .eprintln(&format!(
-                                "bsmr daemon constraint mismatch: {reason}; killing daemon..."
-                            ))
-                            .await?;
+                        match reason {
+                            ConstraintUnsatisfiedReason::Draining => {
+                                // An open connection would hold the daemon's graceful shutdown.
+                                drop(client);
+                                events_ctx
+                                    .eprintln("bsmr daemon is draining; waiting for it to exit...")
+                                    .await?;
+                                deadline
+                                    .run(
+                                        "waiting for the draining bsmr daemon to exit",
+                                        lifecycle_lock.lock.wait_for_daemon_exit(),
+                                    )
+                                    .await?;
+                            }
+                            _ => {
+                                events_ctx
+                                    .eprintln(&format!(
+                                        "bsmr daemon constraint mismatch: {reason}; killing daemon..."
+                                    ))
+                                    .await?;
 
-                        deadline
-                            .run(
-                                "sending kill command to the Bsmr daemon",
-                                client.kill_for_constraints_mismatch(),
-                            )
-                            .await?;
+                                deadline
+                                    .run(
+                                        "sending kill command to the Bsmr daemon",
+                                        client.kill_for_constraints_mismatch(),
+                                    )
+                                    .await?;
+                            }
+                        }
 
                         events_ctx.eprintln("Starting new bsmr daemon...").await?;
 
@@ -1344,6 +1371,7 @@ mod tests {
             extra: Some(bsmr_cli_proto::ExtraDaemonConstraints {
                 trace_io_enabled,
                 materializer_state_identity: None,
+                draining: false,
             }),
             daemon_startup_config: Some(
                 serde_json::to_string(&DaemonStartupConfig::testing_empty()).unwrap(),
@@ -1441,6 +1469,7 @@ mod tests {
             extra: Some(bsmr_cli_proto::ExtraDaemonConstraints {
                 trace_io_enabled: false,
                 materializer_state_identity: Some("mmm".to_owned()),
+                draining: false,
             }),
             daemon_startup_config: Some(
                 serde_json::to_string(&DaemonStartupConfig::testing_empty()).unwrap(),
@@ -1473,6 +1502,7 @@ mod tests {
             extra: Some(bsmr_cli_proto::ExtraDaemonConstraints {
                 trace_io_enabled: false,
                 materializer_state_identity: Some("mmm".to_owned()),
+                draining: false,
             }),
             daemon_startup_config: Some(
                 serde_json::to_string(&DaemonStartupConfig::testing_empty()).unwrap(),
@@ -1593,6 +1623,7 @@ mod tests {
             extra: Some(bsmr_cli_proto::ExtraDaemonConstraints {
                 trace_io_enabled: false,
                 materializer_state_identity: Some("mmm".to_owned()),
+                draining: false,
             }),
             daemon_startup_config: Some(
                 serde_json::to_string(&DaemonStartupConfig::testing_empty()).unwrap(),
