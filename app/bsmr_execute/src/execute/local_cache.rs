@@ -40,6 +40,7 @@ use crate::execute::action_digest::ActionDigest;
 mod flight;
 mod inventory;
 mod lock;
+mod placement;
 mod usage;
 
 pub use flight::LocalActionLease;
@@ -50,6 +51,7 @@ pub use inventory::LocalCacheCollection;
 pub use inventory::LocalCacheInventory;
 pub use inventory::LocalCacheScrub;
 use lock::CacheLock;
+pub use placement::LocalCachePlacement;
 
 static TEMPORARY_ID: AtomicU64 = AtomicU64::new(0);
 
@@ -232,28 +234,15 @@ pub struct LocalCachePublication<'a> {
     _lock: CacheLock,
 }
 
-/// Selects how cached objects become writable output files.
+/// Selects how cached objects become output files.
 #[derive(Allocative, Clone, Copy, Debug, Eq, PartialEq)]
 pub enum LocalCacheMaterialization {
+    /// Copies the stored bytes into a writable output.
     Copy,
+    /// Clones the stored bytes into a writable output that shares extents until written.
     Reflink,
     /// Links outputs read-only to the stored objects, so restoring moves no bytes.
     Hardlink,
-}
-
-impl LocalCacheMaterialization {
-    /// Parses the configured policy, retaining copying as the default.
-    fn from_env() -> bsmr_error::Result<Self> {
-        let Some(value) = std::env::var_os("BSMR_LOCAL_CACHE_MATERIALIZATION") else {
-            return Ok(Self::Copy);
-        };
-        match value.to_str() {
-            Some("copy") => Ok(Self::Copy),
-            Some("reflink") => Ok(Self::Reflink),
-            Some("hardlink") => Ok(Self::Hardlink),
-            _ => Err(LocalCacheError::UnsupportedMaterialization { value }.into()),
-        }
-    }
 }
 
 /// Bounds the machine-wide action cache by aggregate logical bytes.
@@ -270,15 +259,19 @@ mod policy {
 }
 
 impl LocalActionCache {
-    /// Opens the default user-level cache.
-    pub fn open() -> bsmr_error::Result<Self> {
+    /// Opens the default user-level cache for outputs under `output_root`.
+    ///
+    /// The filesystem both share decides how hits are restored; see [`LocalCachePlacement`].
+    pub fn open(output_root: &Path) -> bsmr_error::Result<(Self, LocalCachePlacement)> {
         let root = match std::env::var_os("BSMR_LOCAL_CACHE_DIR") {
             Some(root) => PathBuf::from(root),
             None => bsmr_common::invocation_roots::home_bsmr_dir()?
                 .as_path()
                 .join("action-v1"),
         };
-        Self::at_with_materialization(root, LocalCacheMaterialization::from_env()?)
+        let placement = LocalCachePlacement::select(&root, output_root)?;
+        let cache = Self::at_with_materialization(root, placement.materialization)?;
+        Ok((cache, placement))
     }
 
     /// Opens a cache rooted at `root`.
@@ -996,8 +989,20 @@ fn atomic_publish_immutable(
     if validate_blob_path(path, expected_size)? {
         return Ok(false);
     }
-    atomic_publish_inner(path, write, false)?;
-    Ok(true)
+    let temporary = write_temporary(path, write, false)?;
+    // A stored object is never replaced. A restore may be hard-linking the existing inode, and
+    // replacing that inode's only name makes the link fail, so a concurrent writer of the same
+    // bytes keeps the first object and discards its own.
+    let published = match fs::hard_link(&temporary, path) {
+        Ok(()) => true,
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => false,
+        Err(error) => {
+            drop(fs::remove_file(&temporary));
+            return Err(io_error("publish", path, error));
+        }
+    };
+    fs::remove_file(&temporary).map_err(|error| io_error("remove", &temporary, error))?;
+    Ok(published)
 }
 
 fn atomic_publish(
@@ -1007,11 +1012,12 @@ fn atomic_publish(
     atomic_publish_inner(path, write, true)
 }
 
-fn atomic_publish_inner(
+/// Writes a complete temporary file beside `path` and returns its name.
+fn write_temporary(
     path: &Path,
     write: impl FnOnce(&mut File) -> bsmr_error::Result<()>,
     durable: bool,
-) -> bsmr_error::Result<()> {
+) -> bsmr_error::Result<PathBuf> {
     let parent = path.parent().expect("cache entries always have a parent");
     fs::create_dir_all(parent).map_err(|error| io_error("create directory", parent, error))?;
     let (temporary, mut output) = create_temporary(path)?;
@@ -1024,7 +1030,16 @@ fn atomic_publish_inner(
             .sync_all()
             .map_err(|error| io_error("sync", &temporary, error))?;
     }
-    drop(output);
+    Ok(temporary)
+}
+
+fn atomic_publish_inner(
+    path: &Path,
+    write: impl FnOnce(&mut File) -> bsmr_error::Result<()>,
+    durable: bool,
+) -> bsmr_error::Result<()> {
+    let parent = path.parent().expect("cache entries always have a parent");
+    let temporary = write_temporary(path, write, durable)?;
     fs::rename(&temporary, path).map_err(|error| io_error("publish", path, error))?;
     if durable {
         File::open(parent)
