@@ -54,9 +54,10 @@ without removing bytes that are still being published.
 
 Local action results are shared across repositories and worktrees under
 `~/.bsmr/action-v1`. Set `BSMR_LOCAL_CACHE_DIR` to an absolute path
-to relocate it. Every hit validates the complete object closure. An action
-result becomes visible only after all referenced objects are atomically
-published.
+to relocate it. Local execution publishes output bytes before the action result.
+Remote results can be recorded without their output file bytes. A hit requires
+local tree metadata and streams, but can fetch missing output files from a configured remote CAS.
+Without remote CAS access, missing output bytes make the entry a miss.
 
 Collection records the cache size it leaves in `action-v1/usage`, and every
 command adds the bytes it published. After the daemon starts serving, Bessemer
@@ -88,6 +89,10 @@ outputs in place, Bessemer replaces each linked output with a private writable
 copy. Set `BSMR_LOCAL_CACHE_MATERIALIZATION` to `copy`, `reflink` or `hardlink`
 to choose the method yourself. A clone or link the filesystem refuses fails the
 build.
+
+Eligible remote results enter this cache as output digests.
+Local writes and the action's local upload policy must allow publication. Output file bytes arrive only when needed. See
+[how the local and remote caches combine](../users/remote_execution.md#how-the-local-and-remote-caches-combine).
 
 Processes sharing the local cache coordinate misses through 4096 process-lock
 files. One process executes a cacheable action and publishes its result; waiting

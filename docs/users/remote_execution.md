@@ -64,7 +64,7 @@ This procedure starts a local NativeLink server and runs a remote build with rem
    bsmr build //tests:tests
    ```
 
-   The summary reports remote executions (`remote: 3, local: 1`). Run `bsmr clean` and `bsmr build //tests:tests` again to observe remote action cache hits (`cached: 3, remote: 0, local: 1`). Run `bsmr log what-ran --format json` to inspect per-action executors (`"Re"`, `"Cache"`, and `"Local"`).
+   The summary reports remote executions (`remote: 3, local: 1`). Run `bsmr clean` and `bsmr build //tests:tests` again. With local cache writes enabled and entries retained, expect local hits for all four actions (`cached: 4, remote: 0, local: 0`). Run `bsmr log what-ran --format json` to inspect per-action executors (`"Re"`, `"Cache"`, and `"Local"`).
 
 ### Remote caching with the default platform
 
@@ -80,6 +80,33 @@ instance_name = main
 When `[bsmr_re_client]` configures an endpoint address, `prelude//platforms:default` enables remote cache reads and local cache uploads automatically. Cache-only builds do not require `engine_address`; Bessemer queries `Capabilities.GetCapabilities` on `cas_address` when `engine_address` is unset. An address's scheme sets its transport: `grpc://` is plaintext and `grpcs://` is TLS.
 
 You can also set `address` as a shorthand when the same endpoint serves CAS and ActionCache. To disable automatic per-action upload opt-in while keeping remote cache reads, set `[bsmr] default_allow_cache_upload = false`.
+
+## How the local and remote caches combine
+
+Bessemer keeps a machine-wide local action cache under `~/.bsmr/action-v1` (see
+[Caching and hermeticity](../concepts/caching.md)). With `[bsmr_re_client]` configured, every
+cacheable action uses the enabled cache readers: local first, then remote on a local miss.
+
+- **Local hit:** Bessemer skips the remote ActionCache query. Missing output bytes can still
+  be fetched from the remote CAS when needed.
+- **Remote hit or remote execution:** eligible results are recorded locally when local cache
+  writes and the action's local upload policy allow it. Bessemer stores output digests without
+  downloading output files. It fetches those bytes when a later action or the requested target needs them.
+- **Local execution:** eligible results and their bytes are stored locally when local writes
+  and the action's local upload policy allow it. Remote uploads depend separately on the remote upload policy.
+
+Local publication requires successful, cacheable results with supported outputs. For example,
+symlink output roots and platform-specific Python wheels are not stored locally.
+After a restart, local reads can reuse published entries that remain in the cache.
+These hits skip remote ActionCache queries, but still need remote CAS access for any missing output bytes.
+
+Adding or removing `[bsmr_re_client]` does not change action digests, so locally cached results
+stay valid across the change. With the remote removed, a local entry whose output bytes were
+never downloaded is a miss and the action runs again, because nothing else can supply its bytes.
+
+An action-cache entry can outlive its blobs in the remote CAS.
+If Bessemer needs an evicted blob and cannot reuse it locally, the download fails with a not-found error.
+An output file that the build never materializes does not trigger that download.
 
 ## Client configuration in `.bsmr`
 
