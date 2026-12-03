@@ -14,6 +14,8 @@
  * above-listed licenses.
  */
 
+#[cfg(unix)]
+use std::os::unix::fs::MetadataExt;
 use std::str::FromStr;
 use std::sync::Arc;
 use std::sync::LazyLock;
@@ -44,9 +46,12 @@ use bsmr_execute::execute::blocking::BlockingExecutor;
 use bsmr_execute::execute::blocking::IoRequest;
 use bsmr_execute::execute::clean_output_paths::cleanup_path;
 use bsmr_execute::execute::local_cache::LocalActionCache;
+use bsmr_execute::execute::local_cache::LocalCacheMaterialization;
 use bsmr_execute::execute::local_cache::parallel_cache_io;
 use bsmr_execute::materialize::http::http_download;
 use bsmr_execute::materialize::materializer::CasNotFoundError;
+use bsmr_execute::materialize::materializer::CopiedArtifact;
+use bsmr_execute::materialize::materializer::CopiedFileMode;
 use bsmr_execute::materialize::materializer::WriteRequest;
 use bsmr_execute::materialize::utils::dynamic_priority_handle::DynamicPriorityHandle;
 use bsmr_execute::output_size::OutputSize;
@@ -179,6 +184,51 @@ impl DefaultIoHandler {
             http_client,
             local_cache,
         }
+    }
+
+    /// Chooses placement only after checking the actual source and destination devices.
+    ///
+    /// A clone never touches its source. A hard link shares the source inode, so it is used only
+    /// for build outputs, never source files, and only when the copy keeps the source's mode.
+    fn place_copy(&self, copied: &CopiedArtifact) -> bsmr_error::Result<CopiedFileMode> {
+        #[cfg(unix)]
+        if matches!(copied.mode, CopiedFileMode::Copy { .. })
+            && self.local_cache.materialization() != LocalCacheMaterialization::Copy
+        {
+            let mut walk =
+                unordered_entry_walk(copied.dest_entry.as_ref().map_dir(Directory::as_ref));
+            while let Some((path, entry)) = walk.next() {
+                if let DirectoryEntry::Leaf(ActionDirectoryMember::File(_)) = entry {
+                    let source = self.fs.resolve(copied.src.join(path.get()));
+                    let destination = self.fs.resolve(copied.dest.join(path.get()));
+                    let parent = destination.parent().ok_or_else(|| {
+                        bsmr_error::internal_error!("placement destination has no parent")
+                    })?;
+                    if fs_util::metadata(source).categorize_internal()?.dev()
+                        != fs_util::metadata(parent).categorize_internal()?.dev()
+                    {
+                        return Ok(copied.mode);
+                    }
+                }
+            }
+        }
+        Ok(match (copied.mode, self.local_cache.materialization()) {
+            (
+                CopiedFileMode::Copy {
+                    executable_bit_override,
+                },
+                LocalCacheMaterialization::Reflink,
+            ) => CopiedFileMode::Clone {
+                executable_bit_override,
+            },
+            (
+                CopiedFileMode::Copy {
+                    executable_bit_override: None,
+                },
+                LocalCacheMaterialization::Hardlink,
+            ) if copied.src.starts_with(&self.output_path) => CopiedFileMode::HardLinkReadOnly,
+            (mode, _) => mode,
+        })
     }
     /// Materializes an `entry` at `path`, using the materialization `method`
     #[instrument(level = "debug", skip(self, stat, cancellations), fields(path = %path, method = %method, entry = %entry))]
@@ -359,7 +409,7 @@ impl DefaultIoHandler {
                                 a.dest_entry.as_ref(),
                                 &self.fs.resolve(&a.src),
                                 &self.fs.resolve(&a.dest),
-                                a.mode,
+                                self.place_copy(a)?,
                             )?;
                         }
                         Ok(())
